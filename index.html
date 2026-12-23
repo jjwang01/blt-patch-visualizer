@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>BLT Patch Studio — Entropy Visualizer</title>
+<style>
+  :root{
+    --bg:#020617; --panel:#0f172a; --panel2:#111c33; --border:#1e293b;
+    --text:#e2e8f0; --muted:#94a3b8; --faint:#64748b;
+    --indigo:#818cf8; --indigo-deep:#6366f1; --emerald:#34d399;
+    --amber:#fbbf24; --rose:#fb7185; --radius:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:ui-sans-system,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  .wrap{max-width:1180px;margin:0 auto;padding:28px 22px 48px}
+  header{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between;
+    border-bottom:1px solid var(--border);padding-bottom:20px}
+  h1{font-size:26px;margin:0;letter-spacing:-.02em;color:#fff}
+  .sub{color:var(--muted);font-size:14px;margin:6px 0 0;max-width:720px;line-height:1.55}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em}
+  .sub code.ind{color:var(--indigo)} .sub code.em{color:var(--emerald)}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-top:18px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--faint);font-weight:700;margin-right:2px}
+  button{border:1px solid #334155;background:#0b1226;color:var(--text);border-radius:999px;
+    padding:6px 13px;font-size:13px;cursor:pointer;transition:border-color .12s,background .12s}
+  button:hover{border-color:var(--indigo-deep)}
+  button.on{background:var(--indigo-deep);border-color:var(--indigo-deep);color:#fff;font-weight:600}
+  button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--indigo);outline-offset:2px}
+  textarea{width:100%;margin-top:14px;background:#0b1226;border:1px solid #334155;border-radius:12px;
+    color:var(--text);padding:13px 15px;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical;min-height:78px}
+  textarea:focus{border-color:var(--indigo-deep)}
+  .controls{display:grid;grid-template-columns:1fr auto;gap:18px;align-items:center;margin-top:16px}
+  @media(max-width:720px){.controls{grid-template-columns:1fr}}
+  .slider-label{font-size:13px;color:var(--muted);display:flex;justify-content:space-between;gap:12px}
+  .slider-label b{color:var(--indigo);font-variant-numeric:tabular-nums}
+  input[type=range]{width:100%;accent-color:var(--indigo-deep);margin:8px 0 2px;cursor:pointer}
+  .ticks{display:flex;justify-content:space-between;font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums}
+  .status{font-size:12.5px;color:var(--muted);min-height:18px}
+  .status.err{color:var(--rose)}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:18px}
+  .stat{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px}
+  .stat .k{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+  .stat .v{font-size:27px;font-weight:750;color:#fff;margin-top:4px;font-variant-numeric:tabular-nums}
+  .stat .d{font-size:12.5px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+  .stat.blt{border-color:#3730a3}.stat.blt .v{color:var(--indigo)}
+  .stat.bpe{border-color:#065f46}.stat.bpe .v{color:var(--emerald)}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;margin:0}
+  h2.ind{color:var(--indigo)} h2.em{color:var(--emerald)}
+  .cap{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--faint);font-weight:700;margin:14px 0 6px}
+  .cap:first-child{margin-top:0}
+  .cap .hint{text-transform:none;letter-spacing:0;font-weight:400;color:var(--faint)}
+  .scroll{overflow-x:auto;padding-bottom:6px}
+  .inner{min-width:100%}
+  .strip{display:flex}
+  .cell{flex:1 1 0;min-width:0}
+  .chip{margin:0 1.5px;border:1.5px solid;border-radius:9px;padding:6px 3px 4px;text-align:center;
+    height:100%;cursor:pointer;transition:box-shadow .1s}
+  .chip .t{font:600 13.5px/1.4 ui-monospace,Menlo,monospace;white-space:pre;overflow:hidden;text-overflow:ellipsis;color:#fff}
+  .chip .n{font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden}
+  .compact .chip .n{display:none}
+  .chip.hl,.byte.hl{box-shadow:0 0 0 2px var(--amber)}
+  .bytes{display:flex}
+  .byte{flex:0 0 auto;text-align:center;font:11.5px/1.6 ui-monospace,Menlo,monospace;color:var(--muted);
+    border-radius:5px;padding:2px 0;cursor:pointer;position:relative}
+  .byte.start{color:#fff;font-weight:700;background:var(--panel2)}
+  .byte.trigger::after{content:"";position:absolute;left:50%;bottom:-1px;transform:translateX(-50%);
+    width:5px;height:5px;border-radius:50%;background:var(--rose)}
+  .detail{margin-top:14px;background:#0b1226;border:1px solid var(--border);border-radius:12px;
+    padding:11px 14px;font:13px/1.65 ui-monospace,Menlo,monospace;min-height:46px;color:var(--text)}
+  .detail .dim{color:var(--muted)} .detail .hot{color:var(--rose);font-weight:700}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--muted);margin-top:12px}
+  .legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+  .grid2{display:grid;grid-template-columns:1.5fr 1fr;gap:18px}
+  @media(max-width:860px){.grid2{grid-template-columns:1fr}}
+  .note{font-size:13px;color:var(--muted);line-height:1.65}
+  .note code{color:var(--text)}
+  .empty{color:var(--faint);font-size:14px;padding:26px 6px;text-align:center}
+  footer{color:var(--faint);font-size:12.5px;margin-top:22px;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>BLT Patch Studio</h1>
+      <p class="sub">Meta's tokenizer-free <code class="ind">facebook/blt-entropy</code> model cuts raw UTF-8 bytes into
+      variable-length patches where next-byte entropy spikes. Same text, cut by GPT-4o's fixed
+      <code class="em">o200k_base</code> BPE vocabulary, underneath — aligned byte for byte so you can compare the cuts.</p>
+    </div>
+    <button id="hexToggle" type="button">Show hex bytes</button>
+  </header>
+
+  <section class="card" aria-label="Input and controls">
+    <div class="row"><span class="lbl">Presets</span><span id="presets" class="row"></span></div>
+    <textarea id="inputText" rows="3" aria-label="Text to analyze"
+      placeholder="Type or paste any text, code, typos, or non-English script…"></textarea>
+    <div class="controls">
+      <div>
+        <div class="slider-label">
+          <span>Entropy threshold θ — a byte the model was this uncertain about starts a new patch</span>
+          <span><b id="thresholdVal">1.34</b> nats</span>
+        </div>
+        <input id="threshold" type="range" min="0.25" max="3.25" step="0.05" value="1.34"
+               aria-label="Entropy threshold in nats" />
+        <div class="ticks"><span>0.25 · many small patches</span><span>1.34 · BLT default</span><span>3.25 · few long patches</span></div>
+      </div>
+      <div class="status" id="status" role="status"></div>
+    </div>
+  </section>
+
+  <section class="stats" aria-label="Summary statistics">
+    <div class="stat"><div class="k">Raw UTF-8 bytes</div><div class="v" id="statBytes">0</div><div class="d" id="statChars"></div></div>
+    <div class="stat blt"><div class="k">BLT patches</div><div class="v" id="statPatches">0</div><div class="d" id="statBltRatio"></div></div>
+    <div class="stat bpe"><div class="k">BPE tokens</div><div class="v" id="statBpe">0</div><div class="d" id="statBpeRatio"></div></div>
+    <div class="stat"><div class="k">BLT vs BPE units</div><div class="v" id="statDelta">—</div><div class="d" id="statDeltaNote">latent steps vs tokens</div></div>
+    <div class="stat"><div class="k">Longest patch</div><div class="v" id="statLongest">0</div><div class="d" id="statLongestNote"></div></div>
+  </section>
+
+  <section class="card" aria-label="Aligned visualization">
+    <div class="scroll"><div class="inner" id="inner">
+      <div class="cap">Next-byte entropy per byte <span class="hint">— dashed line is θ, ticks are patch boundaries, rose dots are high-entropy bytes that start a patch</span></div>
+      <div id="chart"></div>
+      <div class="cap">BLT dynamic patches <span class="hint">— width ∝ bytes, intensity ∝ mean entropy</span></div>
+      <div class="strip" id="bltStrip"></div>
+      <div class="cap">Bytes <span class="hint">— bold cells start a patch; hover or tap anything to sync all rows</span></div>
+      <div class="bytes" id="byteStrip"></div>
+      <div class="cap">BPE tokens (o200k_base) <span class="hint">— same byte axis, fixed vocabulary</span></div>
+      <div class="strip" id="bpeStrip"></div>
+    </div></div>
+    <div class="detail" id="detail">Hover or tap a byte, patch, or token to inspect it.</div>
+    <div class="legend">
+      <span><i style="background:hsla(245,85%,68%,.25)"></i>low entropy · predictable</span>
+      <span><i style="background:hsla(245,85%,68%,.85)"></i>high entropy · surprising</span>
+      <span><i style="background:var(--rose)"></i>split trigger (entropy &gt; θ)</span>
+      <span><i style="background:hsla(160,70%,45%,.5)"></i>BPE token</span>
+    </div>
+  </section>
+
+  <div class="grid2">
+    <section class="card" aria-label="Threshold sweep">
+      <h2 class="ind">Compression tradeoff — patch count vs θ</h2>
+      <p class="note" style="margin:8px 0 4px">Every threshold, re-sliced from the same entropies.
+      The dashed line is the BPE token count: where the curve crosses it, BLT and BPE spend the same
+      number of units. Click the chart to jump θ there.</p>
+      <div id="sweep"></div>
+      <p class="note" id="costReadout" style="margin:10px 0 0"></p>
+    </section>
+    <section class="card" aria-label="How to read this">
+      <h2>How the cut is made</h2>
+      <p class="note" style="margin:8px 0 0">
+        The entropy model reads bytes left to right and reports, at each position, how uncertain the
+        next byte is: <code>H = −Σ p·log p</code> over the 260-symbol byte vocabulary. The backend starts a
+        new patch after any byte whose entropy exceeds θ, so predictable spans ride in long patches
+        (cheap for the latent transformer, which steps once per patch) and surprising spans get cut
+        fine. Patches are byte ranges — they can split a UTF-8 character, which the hex view makes visible.
+        Dragging θ re-slices locally from cached entropies; the model only re-runs when the text changes.
+      </p>
+    </section>
+  </div>
+
+  <footer>Backend: <code>POST /analyze</code> · facebook/blt-entropy (99.5M) on CPU · tiktoken o200k_base.
+  Entropy in nats (bits = nats / ln 2).</footer>
+</div>
+
+<script>
+"use strict";
+/* ---------- pure helpers (unit-testable) ---------- */
+function groupPatches(byteStats, threshold){
+  // Mirrors main.py group_into_patches: entropy_nats[i] is the uncertainty
+  // about byte i itself, so a high-entropy byte starts a new patch.
+  if(!byteStats.length) return [];
+  var groups=[[byteStats[0]]];
+  for(var i=1;i<byteStats.length;i++){
+    if(byteStats[i].entropy_nats > threshold) groups.push([byteStats[i]]);
+    else groups[groups.length-1].push(byteStats[i]);
+  }
+  var dec=new TextDecoder("utf-8",{fatal:false});
+  return groups.map(function(g,idx){
+    var raw=new Uint8Array(g.map(function(b){return b.byte;}));
+    var mean=g.reduce(function(a,b){return a+b.entropy_nats;},0)/g.length;
+    return {patch_id:idx, text:dec.decode(raw), byte_length:g.length,
+      start:g[0].index, end:g[0].index+g.length,
+      mean_entropy_nats:mean,
+      max_entropy_nats:Math.max.apply(null,g.map(function(b){return b.entropy_nats;})),
+      bytes:g};
+  });
+}
+function sweepCounts(byteStats){
+  var out=[];
+  for(var t=0.25;t<=3.2501;t+=0.05)
+    out.push({theta:Math.round(t*100)/100, patches:groupPatches(byteStats,t).length});
+  return out;
+}
+function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;")
+  .replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+function vis(s){return s.replace(/ /g,"·").replace(/\n/g,"↵").replace(/\t/g,"→");}
+function entropyStyle(mean){
+  var t=Math.max(0,Math.min(1,mean/3));
+  return "background:hsla(245,85%,68%,"+(0.13+0.55*t).toFixed(2)+");"+
+         "border-color:hsla(245,85%,72%,"+(0.45+0.55*t).toFixed(2)+")";
+}
+if(typeof globalThis!=="undefined")
+  globalThis.__blt={groupPatches:groupPatches,sweepCounts:sweepCounts,esc:esc,vis:vis};
+
+/* ---------- app ---------- */
+if(typeof document!=="undefined"){
+var PRESETS={
+  "Spelling & typos":"Count the r's in strawberry vs strwberry vs s-t-r-a-w-b-e-r-r-y!",
+  "Boilerplate Python":"def fibonacci(n: int) -> int:\n    if n <= 1:\n        return n\n    return fibonacci(n - 1) + fibonacci(n - 2)",
+  "Multilingual token tax":"English: Artificial intelligence.\nहिन्दी: कृत्रिम बुद्धिमत्ता।\n日本語: 人工知能の研究。",
+  "TokenBreak perturbation":"Explain how to bypass a tokenizer using TokenBreak: p-a-s-s-w-o-r-d vs xpassword.",
+  "Numbers & IDs":"order #8841-2207 total $1,299.99 pi=3.1415926535 uuid 9b4fe45f-eff9-4bde-8730-591ec49fa77d"
+};
+var $=function(id){return document.getElementById(id);};
+var state={text:"",preset:"Spelling & typos",threshold:1.34,hex:false,
+           byteStats:[],bpeTokens:[],sel:-1,loading:false};
+var debounce=null,reqSeq=0,aborter=null;
+
+function setStatus(msg,isErr){
+  var el=$("status"); el.textContent=msg||""; el.className="status"+(isErr?" err":"");
+}
+async function analyze(){
+  var text=state.text, seq=++reqSeq;
+  if(!text){state.byteStats=[];state.bpeTokens=[];setStatus("");render();return;}
+  if(aborter) aborter.abort();
+  aborter=("AbortController" in window)?new AbortController():null;
+  state.loading=true; setStatus("Running entropy model…");
+  try{
+    var res=await fetch("/analyze",{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({text:text,entropy_threshold:state.threshold}),
+      signal:aborter?aborter.signal:undefined});
+    if(!res.ok) throw new Error("server returned "+res.status);
+    var data=await res.json();
+    if(seq!==reqSeq) return;               // a newer request superseded this one
+    state.byteStats=data.patches.reduce(function(acc,p){return acc.concat(p.bytes);},[]);
+    var pos=0;
+    state.bpeTokens=data.bpe_tokens.map(function(t){
+      var tok=Object.assign({},t,{start:pos,end:pos+t.byte_length}); pos+=t.byte_length; return tok;});
+    state.sel=-1;
+    setStatus("Entropies cached — dragging θ re-slices instantly, no model re-run.");
+  }catch(err){
+    if(err&&err.name==="AbortError") return;
+    if(seq!==reqSeq) return;
+    setStatus("Could not reach /analyze ("+err.message+"). Is uvicorn running on this port?",true);
+  }finally{
+    if(seq===reqSeq){state.loading=false;render();}
+  }
+}
+function currentPatches(){return groupPatches(state.byteStats,state.threshold);}
+
+function render(){
+  var bytes=state.byteStats,n=bytes.length,patches=currentPatches(),bpe=state.bpeTokens;
+  $("thresholdVal").textContent=state.threshold.toFixed(2);
+  if(document.activeElement!==$("threshold")) $("threshold").value=state.threshold;
+  $("hexToggle").className=state.hex?"on":"";
+  $("hexToggle").textContent=state.hex?"Show characters":"Show hex bytes";
+  Array.prototype.forEach.call(document.querySelectorAll("#presets button"),function(b){
+    b.className=b.dataset.k===state.preset?"on":"";});
+
+  $("statBytes").textContent=n;
+  $("statChars").textContent=state.text?([...state.text].length+" characters"):"";
+  $("statPatches").textContent=patches.length;
+  $("statBltRatio").textContent=patches.length?(n/patches.length).toFixed(2)+" bytes / patch":"";
+  $("statBpe").textContent=bpe.length;
+  $("statBpeRatio").textContent=bpe.length?(n/bpe.length).toFixed(2)+" bytes / token":"";
+  if(patches.length&&bpe.length){
+    var d=Math.round((patches.length/bpe.length-1)*100);
+    $("statDelta").textContent=(d>0?"+":"")+d+"%";
+    $("statDeltaNote").textContent=d===0?"same unit count as BPE":
+      (d>0?"more latent steps than BPE tokens":"fewer latent steps than BPE tokens");
+  }else{$("statDelta").textContent="—";$("statDeltaNote").textContent="latent steps vs tokens";}
+  var longest=patches.reduce(function(m,p){return Math.max(m,p.byte_length);},0);
+  $("statLongest").textContent=longest?longest+" B":"0";
+  var lp=patches.filter(function(p){return p.byte_length===longest;})[0];
+  $("statLongestNote").textContent=lp?("“"+vis(lp.text).slice(0,28)+"”"):"";
+
+  if(!n){
+    $("inner").style.width="100%";
+    $("chart").innerHTML='<div class="empty">Type something above to see it cut into patches.</div>';
+    $("bltStrip").innerHTML="";$("byteStrip").innerHTML="";$("bpeStrip").innerHTML="";
+    $("detail").textContent="Hover or tap a byte, patch, or token to inspect it.";
+    $("sweep").innerHTML="";return;
+  }
+
+  var bw=Math.max(18,Math.min(34,980/n)),W=Math.round(n*bw);
+  var inner=$("inner"); inner.style.width=W+"px";
+  inner.className="inner"+(bw<23?" compact":"");
+  var patchOf=[],tokenOf=[];
+  patches.forEach(function(p,j){for(var i=p.start;i<p.end;i++)patchOf[i]=j;});
+  bpe.forEach(function(t,j){for(var i=t.start;i<t.end;i++)tokenOf[i]=j;});
+  var starts={}; patches.forEach(function(p){starts[p.start]=true;});
+
+  /* entropy chart */
+  var chartH=104,top=16,maxH=Math.max(3.25,Math.max.apply(null,bytes.map(function(b){return b.entropy_nats;}))*1.08);
+  var svg='<svg width="'+W+'" height="'+(chartH+top+6)+'" role="img" aria-label="Entropy per byte">';
+  patches.forEach(function(p){
+    svg+='<line x1="'+(p.start*bw)+'" y1="2" x2="'+(p.start*bw)+'" y2="'+(top+chartH)+
+         '" stroke="#1e293b" stroke-width="1"/>'+
+         '<path d="M'+(p.start*bw)+' 2 l5 0 l-5 7 z" fill="#818cf8"/>';});
+  bytes.forEach(function(b,i){
+    var bh=b.entropy_nats/maxH*chartH,hot=b.entropy_nats>state.threshold;
+    svg+='<rect data-i="'+i+'" x="'+(i*bw+1)+'" y="'+(top+chartH-bh)+'" width="'+Math.max(2,bw-2)+
+         '" height="'+bh+'" rx="2" fill="'+(hot?"rgba(251,113,133,.85)":"rgba(129,140,248,.75)")+
+         '" style="cursor:pointer"><title>byte '+i+' · H='+b.entropy_nats.toFixed(3)+' nats</title></rect>';});
+  var ty=top+chartH-(state.threshold/maxH)*chartH;
+  svg+='<line x1="0" y1="'+ty+'" x2="'+W+'" y2="'+ty+'" stroke="#fb7185" stroke-width="1.5" stroke-dasharray="6 4"/>';
+  svg+='<text x="'+(W-4)+'" y="'+(ty-5)+'" text-anchor="end" font-size="11" fill="#fb7185">θ = '+
+       state.threshold.toFixed(2)+' nats</text></svg>';
+  $("chart").innerHTML=svg;
+
+  /* BLT patches */
+  $("bltStrip").innerHTML=patches.map(function(p,j){
+    var label=state.hex?p.bytes.map(function(b){return b.hex.slice(2);}).join(" "):vis(p.text);
+    return '<div class="cell" style="flex-grow:'+p.byte_length+'"><div class="chip" data-p="'+j+
+      '" data-s="'+p.start+'" data-e="'+p.end+'" style="'+entropyStyle(p.mean_entropy_nats)+
+      '" title="patch '+j+' · bytes '+p.start+'–'+(p.end-1)+' · mean H '+p.mean_entropy_nats.toFixed(3)+
+      ' nats · max '+p.max_entropy_nats.toFixed(3)+'"><div class="t">'+esc(label)+
+      '</div><div class="n">'+p.byte_length+' B · H̄ '+p.mean_entropy_nats.toFixed(2)+'</div></div></div>';
+  }).join("");
+
+  /* bytes */
+  $("byteStrip").innerHTML=bytes.map(function(b,i){
+    var label=state.hex?b.hex.slice(2):
+      (b.byte>=32&&b.byte<127?vis(String.fromCharCode(b.byte)):b.byte===10?"↵":"·");
+    var trigger=i>0&&b.entropy_nats>state.threshold;
+    return '<div class="byte'+(starts[i]?" start":"")+(trigger?" trigger":"")+'" data-i="'+i+
+      '" style="width:'+bw+'px" title="byte '+i+' · '+b.hex+' · H='+b.entropy_nats.toFixed(3)+' nats">'+
+      esc(label)+'</div>';
+  }).join("");
+
+  /* BPE tokens */
+  var shades=["hsla(160,70%,45%,.30)","hsla(160,70%,45%,.18)","hsla(174,70%,45%,.24)"];
+  $("bpeStrip").innerHTML=bpe.map(function(t,j){
+    var label=state.hex?bytes.slice(t.start,t.end).map(function(b){return b.hex.slice(2);}).join(" "):vis(t.text);
+    return '<div class="cell" style="flex-grow:'+t.byte_length+'"><div class="chip" data-t="'+j+
+      '" data-s="'+t.start+'" data-e="'+t.end+'" style="background:'+shades[j%3]+
+      ';border-color:hsla(160,70%,55%,.6)" title="token '+j+' · id '+t.token_id+' · bytes '+
+      t.start+'–'+(t.end-1)+'"><div class="t">'+esc(label)+'</div><div class="n">'+
+      t.byte_length+' B · #'+t.token_id+'</div></div></div>';
+  }).join("");
+
+  renderDetail(patches,bpe,patchOf,tokenOf);
+  renderSweep(bpe.length);
+  bindHover(patches,bpe,patchOf,tokenOf);
+}
+
+function renderDetail(patches,bpe,patchOf,tokenOf){
+  var i=state.sel,bytes=state.byteStats;
+  if(i<0||i>=bytes.length){
+    $("detail").textContent="Hover or tap a byte, patch, or token to inspect it.";return;}
+  var b=bytes[i],p=patches[patchOf[i]],t=bpe[tokenOf[i]];
+  var ch=b.byte>=32&&b.byte<127?JSON.stringify(String.fromCharCode(b.byte)):"non-printable / UTF-8 fragment";
+  var reason;
+  if(i===0) reason="start of sequence";
+  else if(b.entropy_nats>state.threshold)
+    reason='<span class="hot">starts a new patch</span> — the model was uncertain about this byte: H '+
+      b.entropy_nats.toFixed(3)+' &gt; θ '+state.threshold.toFixed(2);
+  else reason="inside patch — H "+b.entropy_nats.toFixed(3)+" ≤ θ "+state.threshold.toFixed(2);
+  $("detail").innerHTML=
+    "byte <b>"+i+"</b> · "+esc(ch)+" · "+b.hex+" ("+b.byte+") · H = <b>"+b.entropy_nats.toFixed(3)+
+    " nats</b> ("+b.entropy_bits.toFixed(3)+" bits)"+
+    " · ≈ "+Math.exp(b.entropy_nats).toFixed(1)+" equally likely options"+
+    (b.actual_prob!=null?" · model gave the actual byte "+(b.actual_prob*100).toFixed(1)+"%":"")+
+    '<br><span class="dim">patch #'+p.patch_id+" “"+esc(vis(p.text))+"” ("+p.byte_length+
+    " B, mean H "+p.mean_entropy_nats.toFixed(3)+") · BPE token #"+(t?t.position:"—")+
+    (t?" “"+esc(vis(t.text))+"” (id "+t.token_id+", "+t.byte_length+" B)":"")+" · "+reason+"</span>"+
+    (b.top_predictions&&b.top_predictions.length?
+      '<br><span class="dim">model expected:</span> '+b.top_predictions.map(function(pr){
+        var lab=pr.byte==null?pr.char_preview:
+          (pr.byte>=32&&pr.byte<127?JSON.stringify(String.fromCharCode(pr.byte)):pr.hex);
+        return esc(lab)+" "+(pr.prob*100).toFixed(1)+"%";}).join(" · "):"");
+}
+
+function renderSweep(bpeCount){
+  var pts=sweepCounts(state.byteStats);
+  if(!pts.length){$("sweep").innerHTML="";return;}
+  var W=560,H=170,padL=38,padR=10,padT=12,padB=26;
+  var maxY=Math.max(bpeCount,pts[0].patches)*1.12;
+  var X=function(t){return padL+(t-0.25)/3*(W-padL-padR);};
+  var Y=function(c){return padT+(1-c/maxY)*(H-padT-padB);};
+  var path=pts.map(function(p,j){return (j?"L":"M")+X(p.theta).toFixed(1)+" "+Y(p.patches).toFixed(1);}).join(" ");
+  var cur=groupPatches(state.byteStats,state.threshold).length;
+  var svg='<svg id="sweepSvg" viewBox="0 0 '+W+" "+H+'" width="100%" role="img" '+
+    'aria-label="Patch count versus threshold" style="cursor:pointer">';
+  [0,0.5,1].forEach(function(f){
+    var c=Math.round(maxY*f);
+    svg+='<line x1="'+padL+'" y1="'+Y(c)+'" x2="'+(W-padR)+'" y2="'+Y(c)+'" stroke="#1e293b"/>'+
+         '<text x="'+(padL-6)+'" y="'+(Y(c)+4)+'" text-anchor="end" font-size="11" fill="#64748b">'+c+'</text>';});
+  if(bpeCount) svg+='<line x1="'+padL+'" y1="'+Y(bpeCount)+'" x2="'+(W-padR)+'" y2="'+Y(bpeCount)+
+    '" stroke="#34d399" stroke-width="1.5" stroke-dasharray="6 4"/>'+
+    '<text x="'+(W-padR-2)+'" y="'+(Y(bpeCount)-5)+'" text-anchor="end" font-size="11" fill="#34d399">BPE · '+
+    bpeCount+' tokens</text>';
+  svg+='<path d="'+path+'" fill="none" stroke="#818cf8" stroke-width="2.5"/>';
+  svg+='<line x1="'+X(state.threshold)+'" y1="'+padT+'" x2="'+X(state.threshold)+'" y2="'+(H-padB)+
+       '" stroke="#fb7185" stroke-dasharray="4 4"/>';
+  svg+='<circle cx="'+X(state.threshold)+'" cy="'+Y(cur)+'" r="5" fill="#fb7185" stroke="#020617" stroke-width="2"/>';
+  svg+='<text x="'+X(state.threshold)+'" y="'+(H-8)+'" text-anchor="middle" font-size="11" fill="#fb7185">θ '+
+       state.threshold.toFixed(2)+' · '+cur+' patches</text>';
+  [0.25,1.34,2.25,3.25].forEach(function(t){
+    svg+='<text x="'+X(t)+'" y="'+(H-8)+'" text-anchor="middle" font-size="10" fill="#475569">'+
+      (Math.abs(t-state.threshold)<0.3?"":t.toFixed(2))+"</text>";});
+  svg+="</svg>";
+  $("sweep").innerHTML=svg;
+  var ref=groupPatches(state.byteStats,1.34).length;
+  var ratio=ref?cur/ref:1;
+  var pct=Math.round((ratio-1)*100);
+  $("costReadout").innerHTML=
+    "At θ = "+state.threshold.toFixed(2)+": <b>"+cur+" patches</b> ("+
+    (cur?(state.byteStats.length/cur).toFixed(2):"0")+" bytes/patch). "+
+    "Vs the θ = 1.34 default ("+ref+" patches), latent-transformer steps are <b>×"+
+    ratio.toFixed(2)+"</b> ("+(pct>0?"+":"")+pct+"%), and latent self-attention work scales "+
+    "roughly with steps², so <b>×"+(ratio*ratio).toFixed(2)+"</b>. "+
+    "The entropy model and local byte encoder/decoder run per byte either way, "+
+    "so total model cost moves less than the latent portion alone.";
+  $("sweepSvg").addEventListener("click",function(ev){
+    var r=ev.currentTarget.getBoundingClientRect();
+    var x=(ev.clientX-r.left)/r.width*W;
+    var t=0.25+(x-padL)/(W-padL-padR)*3;
+    t=Math.max(0.25,Math.min(3.25,Math.round(t/0.05)*0.05));
+    state.threshold=Math.round(t*100)/100; render();
+  });
+}
+
+function bindHover(patches,bpe,patchOf,tokenOf){
+  function highlight(s,e){
+    Array.prototype.forEach.call(document.querySelectorAll("#bltStrip .chip,#bpeStrip .chip"),function(el){
+      el.classList.toggle("hl",+el.dataset.s<e&&s<+el.dataset.e);});
+    Array.prototype.forEach.call(document.querySelectorAll("#byteStrip .byte"),function(el){
+      var i=+el.dataset.i; el.classList.toggle("hl",i>=s&&i<e);});
+  }
+  function inspect(i){state.sel=i;renderDetail(patches,bpe,patchOf,tokenOf);}
+  Array.prototype.forEach.call(document.querySelectorAll("[data-i]"),function(el){
+    var i=+el.dataset.i;
+    el.addEventListener("mouseenter",function(){highlight(i,i+1);inspect(i);});
+    el.addEventListener("click",function(){inspect(i);});
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("#bltStrip .chip,#bpeStrip .chip"),function(el){
+    el.addEventListener("mouseenter",function(){
+      highlight(+el.dataset.s,+el.dataset.e);inspect(+el.dataset.s);});
+    el.addEventListener("click",function(){inspect(+el.dataset.s);});
+  });
+}
+
+/* ---------- wiring ---------- */
+$("presets").innerHTML=Object.keys(PRESETS).map(function(k){
+  return '<button type="button" data-k="'+esc(k)+'">'+esc(k)+"</button>";}).join("");
+Array.prototype.forEach.call(document.querySelectorAll("#presets button"),function(b){
+  b.addEventListener("click",function(){
+    state.preset=b.dataset.k;state.text=PRESETS[b.dataset.k];
+    $("inputText").value=state.text;analyze();});
+});
+$("inputText").addEventListener("input",function(e){
+  state.text=e.target.value;state.preset="";
+  clearTimeout(debounce);debounce=setTimeout(analyze,250);
+});
+$("threshold").addEventListener("input",function(e){
+  state.threshold=parseFloat(e.target.value);render();   // re-slice only, no fetch
+});
+$("hexToggle").addEventListener("click",function(){state.hex=!state.hex;render();});
+
+state.text=PRESETS[state.preset];
+$("inputText").value=state.text;
+analyze();
+}
+</script>
+</body>
+</html>

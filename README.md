@@ -1,0 +1,340 @@
+# BLT Patch Visualizer
+
+An interactive tool for inspecting how the **Byte Latent Transformer (BLT)**
+segments raw bytes into patches, compared against BPE tokenization on the same
+text.
+
+Type or paste text and the visualizer shows, aligned on one shared byte axis:
+
+- **Next-byte entropy** from Meta's real `facebook/blt-entropy` model, with the
+  patching threshold θ drawn as a line
+- **BLT patches** — where the entropy rule cuts, and how wide each patch is
+- **Raw bytes** (with a hex toggle, so UTF-8 splitting is visible)
+- **BPE tokens** (`o200k_base`, via tiktoken) for direct comparison
+
+Hovering any byte shows its entropy, the effective number of equally likely
+next bytes (e^H), the probability the model assigned to the byte that actually
+occurred, and the model's top-5 predictions — entropy as a distribution, not
+just a number. Dragging θ re-slices patches client-side from cached entropies
+(no model rerun), and a threshold-sweep chart shows patch count vs θ with the
+BPE token count as a reference line, plus a readout of latent-step and
+attention-work multipliers relative to the θ = 1.34 default.
+
+## Running it
+
+```bash
+uv run uvicorn main:app --reload --port 8000
+# then open http://localhost:8000
+```
+
+The backend is a small FastAPI app. On startup it downloads Meta's
+`facebook/blt-entropy` checkpoint, remaps the weights into Hugging Face's
+`BltPatcher`, and serves `POST /analyze`, which returns per-byte entropies,
+top-5 next-byte predictions, patch groupings, and BPE tokens. The frontend is
+a single vanilla HTML/CSS/JS file with no CDN dependencies.
+
+Note what this tool is and isn't: it runs only BLT's **entropy model** — the
+patching front door. There is no local encoder, latent transformer, or local
+decoder here, so patch count is a proxy for latent compute, not a benchmark of
+a full BLT model.
+
+---
+
+# Background: what BLT is trying to do
+
+## The problem with tokenization
+
+A conventional LLM doesn't read text; it reads tokens — chunks from a fixed
+vocabulary built by BPE merge statistics. The big transformer takes one step
+per token, so compute allocation is decided in advance by corpus frequency,
+not by how hard the text actually is. This causes well-known pathologies:
+spelling and character manipulation are hard because character structure is
+hidden inside tokens; typos and noise fragment text into unfamiliar token
+sequences; low-resource languages pay a "token tax" of many more tokens per
+byte; numbers and IDs chunk inconsistently.
+
+The naive fix — run the transformer directly on bytes — preserves all
+structure but makes sequences ~4–5× longer, spending expensive transformer
+steps on bytes that are nearly deterministic (the `e` at the end of
+"unbelievabl**e**").
+
+## BLT's answer: patches
+
+BLT (Pagnoni et al., 2024) is a three-module architecture operating at two
+resolutions:
+
+1. **Local encoder** (small): reads bytes, pools each patch's bytes into one
+   latent vector.
+2. **Latent transformer** (large): autoregressive self-attention over patch
+   vectors. This is where almost all FLOPs go, one step per patch.
+3. **Local decoder** (small): expands patch representations back into
+   individual byte predictions.
+
+A **patch** is a contiguous span of bytes treated as one unit by the latent
+transformer. It resembles a token in role (one big-model step) but not in
+kind: there is no vocabulary and no ID. Its representation is *computed* from
+its actual bytes by the local encoder, its length varies per input, and its
+boundaries are decided by content, not by a merge table.
+
+## Entropy patching
+
+Boundaries come from a separate small byte-level LM (the entropy model,
+~100M params). At each position it produces a probability distribution over
+the next byte; the **entropy** H of that distribution measures how torn the
+model is:
+
+- After `unbelievabl`, nearly all probability mass is on `e` → H ≈ 0.1 nats.
+  Note entropy is about the *next byte*, not the word: "unbelievable" vs
+  "unbelievably" is still ambiguous, but both agree on `e`, so H is low.
+- After `the ca`, mass spreads over `t`, `r`, `n`, `p`, … → H ≈ 1.5 nats.
+
+A useful intuition: **e^H is the effective number of equally likely options.**
+H = 0.1 → ~1.1 options (basically forced). H = 1.34 → ~3.8 options.
+H = 2.3 → 10 options.
+
+The patching rule (global-threshold form, as in this visualizer): **a byte
+whose entropy exceeds θ starts a new patch.** Hard, surprising bytes open
+patches; predictable bytes get bundled into the current patch for free. The
+paper's main runs used a variant, the approximate-monotonicity rule (split
+when entropy *jumps* by more than θ_r relative to the previous byte), which
+behaves better on repetitive structured text. Either way, θ controls average
+patch size, hence latent steps per byte, hence cost.
+
+Two subtleties worth knowing:
+
+- **Entropy is expected difficulty, not realized surprise.** The model can be
+  uncertain and still guess right, or confident and wrong. Patching is based
+  on the spread of the distribution *before* seeing the byte.
+- **θ is an external policy, not part of the model.** The model only sees
+  boundaries. So you can train at one θ and infer at another: lowering θ
+  cuts finer patches (more latent steps, better quality), raising it cuts
+  coarser (cheaper, worse). The paper did exactly this for downstream eval,
+  lowering the threshold at inference to buy task performance. It works
+  because training already exposes the model to a wide range of patch
+  lengths; it breaks if you push θ far outside that distribution. BPE has no
+  equivalent dial — segmentation is baked into the vocabulary.
+
+## The supporting machinery
+
+Two components turned out to be load-bearing in the paper's ablations:
+
+**Hash n-gram embeddings.** A byte embedding alone is context-free, and the
+local encoder is only ~1 layer — too shallow to build substring identity from
+scratch. So at each byte position i, BLT takes every n-gram ending at i for
+n = 3..8, hashes each (rolling polynomial hash, order-sensitive) into its own
+embedding table (~500k rows per n in the released config), and adds those
+embeddings to the byte embedding. Frequent substrings like `ing` or `http`
+effectively get learned representations — token-like knowledge without
+committing to a tokenization. Hashing gives every possible n-gram a row
+(unlike frequency tables, which leave rare n-grams unrepresented) at the price
+of collisions, which mostly hurt rare n-grams. The cost is memory, not
+FLOPs: 6 tables × 500k rows × encoder width is ~3.1B parameters at the 1B
+scale and ~3.8B at 8B — excluded from the model-size naming because they're
+sparse lookups.
+
+**Cross-attention at the interfaces.** BLT is three transformers, and
+self-attention preserves sequence length. The two cardinality changes —
+many bytes → one patch, one patch → many bytes — are done with
+cross-attention (Perceiver-style): in the encoder, patch vectors are queries
+attending to their own bytes (learned, content-weighted pooling); in the
+decoder, byte vectors are queries attending to latent patch outputs
+(injecting global context into each byte position). The local encoder/decoder
+and latent transformer themselves use ordinary self-attention.
+
+---
+
+# What the paper showed
+
+FLOP-controlled scaling study, 400M–8B parameters, up to 4T training bytes,
+against Llama 2/3-tokenizer BPE baselines trained on the same data:
+
+- **Compute-optimal scaling:** BLT matched or beat BPE in bits-per-byte at
+  every scale from 1B to 8B — the first byte-level architecture to do so.
+  Both dynamic patching *and* the architectural additions (hash embeddings,
+  cross-attention) were necessary; space-patching alone stayed well behind.
+- **Larger patches at scale:** BLT held parity at average patch sizes of
+  6–8 bytes vs 4.4 bytes/token for the Llama 3 tokenizer. Patch-size-8 BLT
+  started behind BPE at 1B but ended ahead at 7B.
+- **8B downstream:** FLOP-matched, BLT-Entropy averaged 61.1 across ARC-E/C,
+  HellaSwag, PIQA, MMLU, MBPP, HumanEval vs 60.0 for the BPE baseline
+  (biggest gains on code). BLT-Space (6.1 bytes/patch) scored 58.0 with
+  substantially fewer latent steps. Caveat: BLT-Entropy's eval lowered θ at
+  inference, spending extra steps.
+- **Fixed-inference-FLOP scaling (the title claim):** at a fixed inference
+  budget, BPE pins the model size, but BLT can grow model *and* patch size
+  together. BPE won at small training budgets; BLT overtook it at ~2.5–3×
+  the compute-optimal data budget — well within modern training regimes.
+- **Robustness:** on noised HellaSwag, BLT averaged 64.3 vs 56.9 for
+  same-data BPE, matching a BPE model trained on 16× more data. On the CUTE
+  character-manipulation benchmark, BLT beat BPE by 25+ points (99.9% on
+  spelling tasks where BPE scored ~1–30%). Low-resource machine translation
+  also favored BLT.
+- **Byte-ifying pretrained models:** initializing BLT's latent transformer
+  from Llama 3.1 weights and training briefly beat from-scratch baselines at
+  equal FLOPs, though it still trailed the original model — conversion works
+  but isn't free.
+
+---
+
+# Cost analysis
+
+BLT is **not** a capacity- or parameter-saving method. The honest framing:
+spend extra parameters, memory, and system complexity to buy quality and
+robustness at roughly matched training FLOPs, with a dial (θ) to trade
+quality back for inference FLOPs.
+
+## How cost scales with θ
+
+Lower θ → more patches → more latent steps. With N_p(θ) patches, latent
+FLOPs ≈ α·N_p + β·N_p², where α ≈ 2·P_latent (per-patch weight-matrix work,
+forward pass) and β ≈ 2·L·d (attention). At typical context lengths the
+linear term dominates; attention only takes over past tens of thousands of
+patches. Total cost is
+
+```
+Cost(θ) ≈ C_entropy(N_bytes) + C_local(N_bytes) + C_latent(N_p(θ))
+```
+
+Only the last term depends on θ — the entropy model and local encoder/decoder
+run per byte regardless. This visualizer's cost readout shows the latent-step
+and attention multipliers as you drag θ.
+
+## Everything BLT adds over an equivalent BPE model
+
+| Addition | Cost |
+|---|---|
+| Hash n-gram tables | ~3.8B params at 8B scale; ~0 FLOPs but resident memory, random access (6 rows/byte), optimizer state |
+| Entropy model | ~100M params; separate pretraining; runs over every byte at inference before patching |
+| Local encoder + decoder | ~140M params at 8B; per-byte compute that doesn't shrink with longer patches; cross-attention at both interfaces |
+| Training pipeline | Entropy computation in the dataloader, variable-length patch packing, FlexAttention for dynamic masks |
+| Serving | Variable patch lengths complicate batching; generation needs incremental patching decisions; immature kernel ecosystem |
+
+What you get back: a smaller KV cache per byte *if* you run long patches, and
+the θ dial.
+
+## The overhead shrinks with scale
+
+Most additions are fixed-cost. The entropy model is ~100M at any latent size;
+local modules roughly doubled while total size grew 20× (400M→8B) in the
+paper; hash tables grow only with encoder width, which can be capped. So the
+overhead *fraction* collapses with scale — at 1B the hash tables are 3× the
+latent transformer, at 8B ~60% on top, at a hypothetical 70B ~5%. BLT's
+economics only really work if you're already training big. The absolute
+memory tax never goes away.
+
+## Inference latency: the unmeasured part
+
+The paper reports **no wall-clock latency or throughput** — every efficiency
+claim is FLOP accounting, and the limitations section concedes the
+implementation "may yet not be at parity with tokenizer-based models in terms
+of wall-clock time."
+
+Analytic estimate at 8B, per byte, forward FLOPs: BPE ≈ 3.64 GFLOPs/byte
+(8B ÷ 4.4 bytes/token). BLT-Entropy ≈ 3.32 (latent 6.4B ÷ 4.5 = 2.84, plus
+0.48 of per-byte overhead) — slightly *cheaper* in FLOPs because its latent
+transformer is smaller. But latency diverges from FLOPs by regime:
+
+- **Prefill / large batch (compute-bound):** latency tracks FLOPs; optimized
+  BLT should be near parity to modestly faster, more so at patch size 6–8.
+  The entropy pre-pass adds a serial stage (~5% of prefill FLOPs, more in
+  wall-clock for short prompts).
+- **Decode, batch 1 (memory-bound):** BLT likely loses. BPE does one big
+  weight-read per token; BLT adds a local-decoder step and entropy step per
+  byte, with patch boundaries depending on entropy output, so stages can't
+  fully overlap. Naive implementations plausibly run 1.2–2× decode latency;
+  fused kernels and CUDA graphs could close much of that, but nobody has
+  published the benchmark.
+
+BLT's costs are exactly the kind FLOPs undercount (small sequential modules,
+kernel launches, variable-length batching, random-access lookups), while
+BPE's are the kind serving stacks have optimized for years. The FLOP frontier
+is an upper bound on the real advantage.
+
+## Comparing fairly against a BPE model
+
+You can't bolt the patcher onto a pretrained BPE model — patch
+representations are a learned interface, so the local encoder, latent
+transformer, and local decoder must be pretrained together on bytes (only the
+entropy model is separate). A fair comparison therefore means pretraining
+both sides:
+
+- Same corpus, budgets measured in **bytes**; context windows matched in bytes
+- Quality in **bits-per-byte**, not token perplexity (incomparable across
+  tokenizations)
+- Report a **Pareto frontier** (iso-training-FLOPs, iso-inference-FLOPs/byte,
+  iso-latency give different answers), sweeping θ as its own axis
+- Count **all** overhead: entropy model, local modules, hash-table memory
+- Separate **FLOPs from wall-clock**; kernel maturity is a confound
+- Include character-level, noise-robustness, and low-resource-language evals,
+  where byte models should win, not just standard benchmarks
+
+One comparison the paper doesn't run: iso-total-parameters *including* hash
+tables. Forcing BLT into Llama's ~8B resident budget would shrink the latent
+transformer by roughly the tables' 3.8B; whether the quality gain survives is
+unknown.
+
+---
+
+# Pros and cons
+
+## Pros
+
+- **Dynamic compute allocation:** latent steps go where text is hard, not
+  where BPE merges happened to land. Predictable text rides in long patches.
+- **No fixed vocabulary:** no token tax for low-resource languages, no
+  fragmentation under typos/noise, character structure (spelling, counting,
+  manipulation) is directly visible to the model.
+- **The θ dial:** one checkpoint, adjustable cost/quality tradeoff at
+  inference, including per-deployment or per-request. BPE segmentation is
+  frozen at tokenizer-training time.
+- **Better scaling at fixed inference FLOPs** (paper's central result):
+  grow model and patch size together; crossover shortly past compute-optimal
+  training budgets.
+- **Robustness and long-tail generalization:** large measured gains on noisy
+  input, character tasks, low-resource translation.
+- **Overhead fraction shrinks with scale:** fixed-cost additions amortize as
+  the latent transformer grows.
+
+## Cons
+
+- **Parameter and memory bloat:** hash tables alone exceed the latent
+  transformer at small scale and add ~60% at 8B; excluded from headline
+  model sizes. Worst exactly where most people can afford to train.
+- **A second model in the loop:** the entropy model must be pretrained,
+  served, and run over every byte; patching quality depends on it, and it has
+  its own failure modes (e.g. entropy drift on repetitive structured text,
+  which the paper worked around with context resets).
+- **Per-byte tax:** local encoder/decoder compute doesn't shrink when patches
+  grow, capping how much longer patches can save.
+- **Unproven wall-clock efficiency:** all published gains are FLOP-based;
+  decode latency in particular is likely worse in current implementations,
+  and the serving ecosystem (kernels, batching, speculative decoding) is
+  built for tokens.
+- **Training complexity:** variable-length packing, dynamic attention masks,
+  entropy in the dataloader; scaling-law ratios borrowed from BPE may be
+  suboptimal for BLT.
+- **No drop-in path:** adopting BLT means pretraining from bytes (or
+  byte-ifying with a quality hit), not swapping a tokenizer.
+- **Threshold sensitivity:** quality depends on θ staying near the training
+  regime; the headline downstream number already spends extra inference steps
+  via a lowered threshold.
+
+## Bottom line
+
+BLT is a quality-and-robustness purchase with an inference-cost dial, not a
+free lunch. At large scale, where its fixed overheads amortize and training
+budgets run well past compute-optimal, the paper's evidence says the frontier
+genuinely shifts in its favor. At small scale, or where single-stream decode
+latency and serving maturity dominate, BPE's simplicity is hard to beat. The
+missing experiment — wall-clock latency and throughput in a production-grade
+inference engine — is the one that would settle how much of the FLOP
+advantage is real.
+
+---
+
+# References
+
+- Pagnoni et al., *Byte Latent Transformer: Patches Scale Better Than
+  Tokens*, 2024. https://arxiv.org/abs/2412.09871
+- BLT code: https://github.com/facebookresearch/blt
+- Entropy model checkpoint: https://huggingface.co/facebook/blt-entropy

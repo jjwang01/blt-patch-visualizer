@@ -1,0 +1,28 @@
+[project]
+name = "blt-patch-visualizer"
+version = "0.1.0"
+description = "Interactive visualizer for BLT entropy patching vs BPE tokenization"
+readme = "README.md"
+authors = [
+    { name = "Justin Wang" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.168.3",
+    "huggingface-hub>=2.8.0",
+    "safetensors>=0.8.0",
+    "tiktoken>=0.14.0",
+    "torch>=2.16.0",
+    "transformers>=5.27.1",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[project.scripts]
+blt-patch-visualizer = "blt_patch_visualizer:main"
+
+[[tool.uv.index]]
+url = "https://pytorch.org/"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
