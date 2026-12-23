@@ -338,3 +338,24 @@ advantage is real.
   Tokens*, 2024. https://arxiv.org/abs/2412.09871
 - BLT code: https://github.com/facebookresearch/blt
 - Entropy model checkpoint: https://huggingface.co/facebook/blt-entropy
+
+## Measured wall-clock inference (2026-12-23)
+
+We benchmarked the released checkpoints on a rented NVIDIA L40S (48GB, bf16,
+transformers 4.57.3, 1024-byte prompt, 128 generated units, median of 3;
+`bench.py`, raw data in `bench_results.jsonl`):
+
+| Model | Resident params | Prefill (prose) | Decode (prose) | Peak mem |
+|---|---|---|---|---|
+| BLT-7B (no KV cache) | 10.65B | 17.7 KB/s | 14.6 B/s | 21.4 GB |
+| Llama-3.1-8B (KV cache) | 8.03B | 30.3 KB/s | 207 B/s | 16.2 GB |
+| Llama-3.1-8B (no cache) | 8.03B | 30.3 KB/s | 136 B/s | 16.2 GB |
+| BLT-1B (no KV cache) | 4.63B | 33.7 KB/s | 30.6 B/s | 9.3 GB |
+| Llama-3.2-1B (KV cache) | 1.24B | 115 KB/s | 603 B/s | 2.6 GB |
+
+Caveats: BLT's Hugging Face path generates with `use_cache=False` (full
+recompute per byte), so decode measures implementation maturity, not the
+architecture's ceiling. Even so, no-cache Llama decode beats BLT decode
+~7-9x, and BLT prefill is ~0.6x Llama-8B at 7B scale (~0.29x at 1B scale,
+where hash tables dominate resident params). This is the wall-clock gap the
+paper's FLOP accounting does not capture.

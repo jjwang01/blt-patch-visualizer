@@ -84,12 +84,12 @@ def main():
 
         with torch.no_grad():
             # warmup
-            model(**inputs)
+            model(**inputs, use_cache=False)
             sync()
             if device == "cuda":
                 torch.cuda.reset_peak_memory_stats()
 
-            prefill_s, _ = timed(lambda: model(**inputs), args.repeats)
+            prefill_s, _ = timed(lambda: model(**inputs, use_cache=False), args.repeats)
 
             def gen():
                 return model.generate(
