@@ -516,3 +516,33 @@ orchestration remains the B1 bottleneck (CPU > CUDA ms/step). Graph <=
 compile at B>=8 (host mask/index construction). Prefill still per-row
 sequential — batched prefill, deferring global steps across bytes via
 decoder patch lag, and on-GPU mask construction are the next levers.
+
+### Serving phase 2: GPU-resident state, split graphs, batched prefill
+
+`serving2_decode.py` / `serving2_bench.py` / `serving2_results.json`.
+L40S, bf16, 225B prompts, greedy 128B, decode agg B/s.
+
+Design wins: all decode state in GPU buffers, masks/indices built on GPU,
+whole byte-step one CUDA graph with zero host syncs (graph now beats
+compile at B8/B32 for 1B). Exact temp/close merge: decoder needs open
+patch's global state only on its final byte, and that temp state equals
+next byte's close-append state — one global query/row/step instead of
+two, exact; no further exact deferral exists. Split graphs at B1:
+patcher+encoder graph, one scalar entropy sync, global+decoder graph
+only on temp steps (~30/127), else decoder-only; token never leaves GPU.
+Batched prefill: left-padded, one pass/module, per-row patch lengths.
+
+BLT-1B: B1 split **228** (phase1 180; Llama graph 936, 4.1x behind);
+B8 graph **808** agg, B32 **2540** (Llama compile 7280 / 23230).
+BLT-7B: B1 split **120** (phase1 101; Llama-8B graph 167, 1.4x behind);
+B8 compile **342** agg (Llama 1795).
+Prefill 225B: B8 per-row 0.372s -> batched **0.065s** (5.7x), B32 10.5x,
+7B B8 6.1x; 1024B only ~1.4x (global compute dominates; entropy patcher
+degrades beyond ~700 positions, avg patch 1.87B vs 4.8B).
+E2E prefill+128B BLT-1B graph B8 1.32s / B32 1.74s vs Llama-1B compile
+est. 0.60s / 0.78s.
+Approximate stale-k global (every k-th byte): ~2x exact throughput at
+k=8 but greedy match 0.26-0.40, BPB +0.04 (k2) to +0.32 (k8) — not free.
+Correctness: 1B B1 exact all modes, B8 7/8 rows exact (bf16), 7B row0
+exact. Remaining bottleneck: global weight reads every byte-step at
+B>=8; only stale/speculative schemes avoid it, at quality cost.
