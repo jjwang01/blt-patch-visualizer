@@ -359,3 +359,21 @@ architecture's ceiling. Even so, no-cache Llama decode beats BLT decode
 ~7-9x, and BLT prefill is ~0.6x Llama-8B at 7B scale (~0.29x at 1B scale,
 where hash tables dominate resident params). This is the wall-clock gap the
 paper's FLOP accounting does not capture.
+
+### Can BLT use a KV cache?
+
+Not through HF: `generate(use_cache=True)` crashes in transformers 4.57.3
+(`BltConfig` has no `num_hidden_layers`, so `DynamicCache` construction
+fails) — the flag is broken, not just ignored.
+
+`cached_decode.py` prototypes an exact incremental decoder driving the
+submodules directly: per-module KV caches for patcher/local encoder/local
+decoder (one byte per step), a global-transformer KV cache over completed
+patches only, and temporary open-patch global steps truncated back out.
+Greedy output matched naive full-recompute exactly over 128 bytes.
+Speed on an RTX 4090 (BLT-1B, 128 bytes incl. prefill): 1.7-1.8x at a
+224-byte prompt (34-35 vs 19-21 B/s), but ~1.0x at a 1785-byte prompt —
+prefill dominates and per-step Python/kernel-launch overhead across
+patcher+decoder+global single-token steps eats the FLOP savings.
+Realizing the theoretical decode win needs fused/compiled steps or CUDA
+graphs, not just KV caching.
