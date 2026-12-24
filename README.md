@@ -446,3 +446,38 @@ The quality/latency curve is flat near default and degrades sharply by 2×;
 no θ reaches Llama's latency point. At 1B scale with released checkpoints,
 BLT's quality is competitive-to-better on some downstream tasks but its
 wall-clock cost is ~8-12× Llama's per byte, and θ cannot trade its way out.
+
+### Quality vs latency at 7B (measured, L40S)
+
+Same protocol, BLT-7B (10.65B resident) vs Llama-3.1-8B (8.03B).
+Code: `quality_suite_7b.py`, raw: `quality_results_7b.json`,
+generations: `quality_generations_7b.json`.
+
+**BPB:** WikiText 0.981 vs **0.826**; noised 1.343 vs **1.203**; code
+0.890 vs **0.543**; ja 1.456 vs **0.843**; es 0.941 vs **0.750**; ar
+1.114 vs **0.691**. Llama wins everywhere, gaps similar to 1B (training
+data confound remains: Llama-3.1-8B saw ~15T tokens vs BLT-7B ~4.5T bytes).
+
+**Downstream MC** (0-shot, 500 items): ARC-Easy 0.766 vs **0.818**;
+ARC-Challenge 0.454 vs **0.526**; HellaSwag 0.494/**0.668** vs 0.494/0.658;
+PIQA 0.800 vs **0.806**; MMLU 0.402 vs **0.604**; counting 0.260 vs
+**0.415**; spelling **0.975** vs 0.970. Unlike 1B, Llama wins or ties
+nearly everything at 7B.
+
+**Generation:** much closer than 1B — judged pairs roughly even. BLT
+better on merge-two-lists, is_prime, one summary, noisy-input
+normalization, and generalizing word reversal; Llama better on arithmetic
+(13*6: 78 vs 81), letter counting (Mississippi s's: 4 vs 11), one noisy
+summary, creative fluency. Median decode: BLT 41.7 B/s (cached eager,
+same as BLT-1B — launch overhead dominates) vs Llama 152.2 B/s, ~3.7x.
+Batch-8 eager aggregate: 64.3 vs **904.6 B/s** (no batched cached BLT).
+
+**θ sweep:** monotonic at 7B — BPB 0.979 @0.5x → 1.185 @2x, decode
+28.7→45.1 B/s. No θ reaches Llama's latency.
+
+Bottom line across both scales: with released checkpoints and today's
+serving paths, BLT quality is competitive at 1B (wins some downstream)
+and slightly behind at 7B, while costing ~4-12x wall-clock per byte
+depending on regime. The paper's FLOP-level parity does not survive
+contact with current implementations; closing it is a serving-systems
+project (batched cached decode, fused/graph steps), not a θ tweak.
