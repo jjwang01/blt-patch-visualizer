@@ -377,3 +377,38 @@ prefill dominates and per-step Python/kernel-launch overhead across
 patcher+decoder+global single-token steps eats the FLOP savings.
 Realizing the theoretical decode win needs fused/compiled steps or CUDA
 graphs, not just KV caching.
+
+### Static cache + CUDA graphs (measured, L40S)
+
+Follow-up: how much of the decode gap is Python/kernel-launch overhead? Same
+setup (bf16, 223-char prose prompt, greedy 128 units, decode-only B/s):
+
+| Model | Eager | Static cache + CUDA graph |
+|---|---|---|
+| Llama-3.2-1B | 476–478 B/s (119 tok/s) | **863–866 B/s** (216 tok/s), 1.82× |
+| BLT-1B (cached prototype) | 48–53 B/s | **72.9 B/s** via `torch.compile` default mode, exact match |
+
+Llama: one captured decode-step graph replayed per token (StaticCache
+preallocated, static token/position tensors, mask computed inside the graph).
+Graph output exactly matches static-cache eager; both diverge from
+DynamicCache eager at token 61 due to static-mask bf16 numerics, not the graph.
+
+BLT: the full byte step can't be captured as one graph — it branches on patch
+closure (host sync), mutates Python lists, and has variable open-patch shapes.
+Capturing submodule steps individually: patcher 6.39→1.18 ms, encoder
+0.44→0.08, global 10.56→5.18, decoder 6.42→1.35 — sum 23.8→7.8 ms/step
+(≈128 B/s, 3.06×), but that assumes a global step every byte and excludes
+orchestration, so it's an upper bound, not an end-to-end decoder. The global
+transformer becomes the bottleneck (5.2 of 7.8 ms): 1B latent weights,
+memory-bound, graphs help it least (2×). `torch.compile(mode="reduce-overhead")`
+failed on the global transformer's rotary (cudagraph-trees output overwrite);
+default-mode compile on submodule forwards works with exact greedy match and
+is the practical win today (72.9 B/s after ~133s compile warmup). Gotcha:
+`Categorical(...).entropy()` syncs for validation and breaks graph capture;
+manual softmax entropy captures fine. Code: `graph_decode.py`.
+
+Even at the 128 B/s graph-sum bound, BLT-1B decode is ~6.7× behind graphed
+Llama-1B in bytes/sec. Graphs shrink the gap (BLT gains more, ~3× vs 1.82×,
+because it has more launch overhead to remove) but don't close it: per byte,
+BLT still runs patcher + encoder + decoder + amortized global steps, while
+Llama runs one 1.24B model per ~4 bytes.
