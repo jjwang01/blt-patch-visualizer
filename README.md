@@ -1,5 +1,12 @@
 # BLT Patch Visualizer
 
+> **Measured results:** [RESULTS.md](RESULTS.md) — wall-clock inference,
+> quality (BPB/downstream/generation), and serving-systems work for BLT vs
+> Llama at 1B and 7B, with charts, methodology, code, and raw data.
+> Headline: out-of-the-box BLT decode is 10-20x slower per byte than Llama
+> (HF has no working KV cache); serving work closes single-stream 7B to
+> within 1.4x; batched throughput remains ~9x behind, structurally.
+
 An interactive tool for inspecting how the **Byte Latent Transformer (BLT)**
 segments raw bytes into patches, compared against BPE tokenization on the same
 text.
