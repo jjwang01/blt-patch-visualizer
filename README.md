@@ -412,3 +412,37 @@ Llama-1B in bytes/sec. Graphs shrink the gap (BLT gains more, ~3× vs 1.82×,
 because it has more launch overhead to remove) but don't close it: per byte,
 BLT still runs patcher + encoder + decoder + amortized global steps, while
 Llama runs one 1.24B model per ~4 bytes.
+
+### Quality vs latency suite (measured, L40S, 1B pair)
+
+BLT-1B vs Llama-3.2-1B, bf16, base models. Code: `quality_suite.py`,
+raw: `quality_results.json`, generations: `quality_generations.json`.
+
+**Bits-per-byte** (lower better; 1000-byte chunks, same bytes both models):
+WikiText BLT 1.185 vs Llama **0.998**; noised WikiText 1.590 vs **1.451**;
+code 0.961 vs **0.611**; Wikipedia ja 1.608 vs **1.024**, es 1.165 vs
+**0.900**, ar 1.264 vs **0.872**. Llama wins everywhere; smallest gap on
+noised text, largest on code/Japanese. Caveat: Llama-3.2-1B is trained on
+far more data than BLT-1B, so this is not architecture-pure.
+
+**Downstream MC** (0-shot, first 500 items, total-logprob / per-byte-norm):
+ARC-Easy BLT **0.682/0.644** vs 0.640/0.618; ARC-Challenge **0.346/0.366**
+vs 0.290/0.362; HellaSwag **0.446/0.562** vs 0.432/0.532; PIQA 0.754/**0.774**
+vs **0.762**/0.760; MMLU 0.286 vs **0.424**; letter counting 0.180 vs
+**0.415**; spelling MC **0.950** vs 0.810. BLT wins ARC/HellaSwag/spelling
+despite worse BPB; Llama wins MMLU and, surprisingly, counting.
+
+**Generation** (24 prompts, greedy): judged pairs favor Llama overall
+(arithmetic, noisy-input QA, translation accents, creative fluency), BLT
+wins spelling; both fail letter counting and word reversal, both copy
+instead of summarizing. Median decode in this run: BLT 41.8 B/s (cached
+eager) vs Llama 350.9 B/s (cached eager); best-known paths are 72.9
+(compiled BLT) vs 865 (graphed Llama). Batch-8 eager aggregate: Llama
+1702 B/s vs BLT 154 B/s (no batched cached BLT path exists).
+
+**θ sweep** (default θ=1.335): WikiText BPB 1.170 @0.5×, **1.166 @0.75×**,
+1.169 @1×, 1.199 @1.5×, 1.357 @2×; decode 28.9→43.0 B/s across that range.
+The quality/latency curve is flat near default and degrades sharply by 2×;
+no θ reaches Llama's latency point. At 1B scale with released checkpoints,
+BLT's quality is competitive-to-better on some downstream tasks but its
+wall-clock cost is ~8-12× Llama's per byte, and θ cannot trade its way out.
